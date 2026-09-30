@@ -129,6 +129,9 @@ static void usage(void)
 
 int main(int argc, const char **argv)
 {
+  // Unbuffered stderr so debug/[fatal] lines hit disk before a crash.
+  setvbuf(stderr, NULL, _IONBF, 0);
+
   char work_dir[PATH_MAX];
 
   if (!getcwd(work_dir, PATH_MAX))
@@ -318,7 +321,13 @@ int main(int argc, const char **argv)
 
   SDL_Surface *logo = texpresso_logo();
   fprintf(stderr, "texpresso logo: %dx%d\n", logo->w, logo->h);
+#ifndef __APPLE__
+  // SDL_SetWindowIcon on macOS calls [NSApp setApplicationIconImage:]
+  // which scales the image to fill the Dock cell, ignoring transparent
+  // padding. On macOS we rely on the .app bundle's AppIcon.icns instead
+  // (see scripts/build-macos-app.sh).
   SDL_SetWindowIcon(window, logo);
+#endif
   SDL_FreeSurface(logo);
 
   SDL_Renderer *renderer;
@@ -345,6 +354,8 @@ int main(int argc, const char **argv)
       .stream_mode = stream_mode,
       // In stream mode, start paused: editor primes the VFS before (resume).
       .paused = stream_mode,
+      .rerun_enabled = false,
+      .rerun_once_pending = false,
   };
 
   int exit_code = 0;

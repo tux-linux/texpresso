@@ -153,6 +153,12 @@ static int repaint_on_resize(void *data, SDL_Event *event)
 
 static bool need_advance(fz_context *ctx, ui_state *ui)
 {
+  if (send(get_status, ui->eng) != DOC_RUNNING)
+    return false;
+
+  if (send(is_finishing, ui->eng))
+    return true;
+
   int need = send(page_count, ui->eng) <= ui->page;
 
   if (!need)
@@ -164,7 +170,7 @@ static bool need_advance(fz_context *ctx, ui_state *ui)
       synctex_has_target(stx);
   }
 
-  return (need && send(get_status, ui->eng) == DOC_RUNNING);
+  return need;
 }
 
 static bool advance_engine(fz_context *ctx, ui_state *ui)
@@ -469,6 +475,22 @@ static void next_page(fz_context *ctx, ui_state *ui, bool pan)
   schedule_event(RELOAD_EVENT);
 }
 
+static void ui_pan_x(fz_context *ctx, ui_state *ui, float factor)
+{
+  fz_point scale = get_scale_factor(ui->window);
+
+  txp_renderer_config *config = txp_renderer_get_config(ctx, ui->doc_renderer);
+
+  txp_renderer_bounds bounds;
+  if (!txp_renderer_page_bounds(ctx, ui->doc_renderer, &bounds))
+    return;
+
+  float delta = bounds.window_size.x * scale.x * factor;
+
+  config->pan.x += delta;
+  schedule_event(RENDER_EVENT);
+}
+
 static void ui_pan(fz_context *ctx, ui_state *ui, float factor)
 {
   fz_point scale = get_scale_factor(ui->window);
@@ -725,6 +747,8 @@ static void realize_change(struct persistent_state *ps,
 
 #define BUFFERED_OPS 64
 #define BUFFERED_CHARS 4096
+#define T_IDLE_MS 500
+#define MAX_RERUNS 5
 
 struct {
   char buffer[BUFFERED_CHARS];
@@ -1034,6 +1058,7 @@ static void interpret_command(struct persistent_state *ps,
       SDL_SetWindowAlwaysOnTop(ui->window, SDL_FALSE);
       fprintf(stderr, "[command] unmap-window\n");
     }
+    break;
 
     case EDIT_RESCAN:
       schedule_event(SCAN_EVENT);
@@ -1097,7 +1122,45 @@ static void interpret_command(struct persistent_state *ps,
       send(step, ui->eng, ps->ctx, true);
       schedule_event(SCAN_EVENT);
       break;
+
+    case EDIT_RERUN:
+      ps->rerun_enabled = cmd.rerun.status;
+      fprintf(stderr, "[command] rerun %s\n",
+              ps->rerun_enabled ? "enabled" : "disabled");
+      break;
+
+    case EDIT_RERUN_ONCE:
+      ps->rerun_once_pending = true;
+      fprintf(stderr, "[command] rerun-once: pending immediate pass\n");
+      schedule_event(SCAN_EVENT);
+      break;
   }
+}
+
+static void sync_fullscreen_state(struct fullscreen_state *fs,
+                                  txp_renderer_config *config,
+                                  SDL_Window *win)
+{
+  bool cur_fs = (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
+  if (cur_fs == fs->prev_fs) return;
+
+  if (cur_fs) {
+    if (!fs->has_backup) {
+      fs->windowed_backup.crop = config->crop;
+      fs->windowed_backup.fit  = config->fit;
+      fs->windowed_backup.zoom = config->zoom;
+      fs->has_backup = true;
+    }
+    config->crop = false;
+    config->fit  = FIT_PAGE;
+    config->zoom = 1.0;
+  } else if (fs->has_backup) {
+    config->crop = fs->windowed_backup.crop;
+    config->fit  = fs->windowed_backup.fit;
+    config->zoom = fs->windowed_backup.zoom;
+    fs->has_backup = false;
+  }
+  fs->prev_fs = cur_fs;
 }
 
 /* Entry point */
@@ -1107,6 +1170,11 @@ bool texpresso_main(struct persistent_state *ps)
   editor_set_protocol(ps->protocol);
   editor_set_line_output(ps->line_output);
   pstate = ps;
+
+  struct fullscreen_state fs = {
+    .has_backup = false,
+    .prev_fs = (SDL_GetWindowFlags(ps->window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0,
+  };
 
   ui_state raw_ui, *ui = &raw_ui;
 
@@ -1220,6 +1288,7 @@ bool texpresso_main(struct persistent_state *ps)
   SDL_Thread *poll_stdin_thread =
     SDL_CreateThread(poll_stdin_thread_main, "poll_stdin_thread", poll_stdin_pipe);
   bool stdin_eof = 0;
+  int rerun_count = 0;
 
   while (!quit)
   {
@@ -1271,17 +1340,33 @@ bool texpresso_main(struct persistent_state *ps)
       if (!ps->paused)
         send(step, ui->eng, ps->ctx, true);
       schedule_event(RELOAD_EVENT);
+      rerun_count = 0;
     }
 
     // Process document
     {
       int before_page_count = send(page_count, ui->eng);
       bool advance = !ps->paused && advance_engine(ps->ctx, ui);
+      send(finish_convergence, ui->eng, ps->ctx);
       int after_page_count = send(page_count, ui->eng);
       fflush(stdout);
 
       if (ui->page >= before_page_count && ui->page < after_page_count)
         schedule_event(RELOAD_EVENT);
+
+      // Fire an on-demand rerun as soon as the engine is ready, regardless of
+      // idle state. Runs in the main body of the loop (not inside the idle
+      // wait) so it triggers even during active compilation cycles.
+      bool aux_ready = !send(is_finishing, ui->eng)
+                       && send(aux_dirty, ui->eng);
+      if (ps->rerun_once_pending && aux_ready)
+      {
+        ps->rerun_once_pending = false;
+        fprintf(stderr, "[rerun] on-demand: finishing pass\n");
+        send(start_finishing, ui->eng);
+        schedule_event(RELOAD_EVENT);
+        continue;
+      }
 
       if (!has_event)
       {
@@ -1289,9 +1374,25 @@ bool texpresso_main(struct persistent_state *ps)
           continue;
         if (!stdin_eof)
           wakeup_poll_thread(poll_stdin_pipe, 'c');
-        has_event = SDL_WaitEvent(&e);
+
+        bool rerun_eligible = ps->rerun_enabled
+                              && rerun_count < MAX_RERUNS
+                              && aux_ready;
+        if (rerun_eligible)
+          has_event = SDL_WaitEventTimeout(&e, T_IDLE_MS);
+        else
+          has_event = SDL_WaitEvent(&e);
         if (!has_event)
         {
+          if (rerun_eligible)
+          {
+            rerun_count++;
+            fprintf(stderr, "[rerun] idle %dms: finishing pass %d/%d\n",
+                    T_IDLE_MS, rerun_count, MAX_RERUNS);
+            send(start_finishing, ui->eng);
+            schedule_event(RELOAD_EVENT);
+            continue;
+          }
           fprintf(stderr, "SDL_WaitEvent error: %s\n", SDL_GetError());
           break;
         }
@@ -1305,7 +1406,8 @@ bool texpresso_main(struct persistent_state *ps)
         fprintf(stderr, "[synctex forward] sync: hit page %d, coordinates (%d, %d)\n",
                 page, x, y);
 
-        if (page != ui->page)
+        if (page != ui->page &&
+            page >= 0 && page < send(page_count, ui->eng))
         {
           ui->page = page;
           display_page(ps, ui);
@@ -1371,15 +1473,77 @@ bool texpresso_main(struct persistent_state *ps)
             next_page(ps->ctx, ui, 0);
             break;
 
-          case SDLK_p:
-            config->fit = (config->fit == FIT_PAGE) ? FIT_WIDTH : FIT_PAGE;
+          case SDLK_PLUS:
+          case SDLK_KP_PLUS:
+          case SDLK_EQUALS: // Handles standard '=' key (often sharing '+' on keyboards)
+            config->zoom *= 1.1;
             schedule_event(RENDER_EVENT);
             break;
 
+          case SDLK_MINUS:
+          case SDLK_KP_MINUS:
+            config->zoom /= 1.1;
+            schedule_event(RENDER_EVENT);
+            break;
+
+          case SDLK_h:
+            if (SDL_GetModState() & KMOD_SHIFT)
+              ui_pan_x(ps->ctx, ui, 1.0/5.0);  // Large scroll left
+            else
+              ui_pan_x(ps->ctx, ui, 1.0/25.0);
+            schedule_event(RENDER_EVENT);
+            break;
+
+          case SDLK_l:
+            if (SDL_GetModState() & KMOD_SHIFT)
+              ui_pan_x(ps->ctx, ui, -1.0/5.0);  // Large scroll right
+            else
+              ui_pan_x(ps->ctx, ui, -1.0/25.0);
+            schedule_event(RENDER_EVENT);
+            break;
+
+          case SDLK_j:
+            if (SDL_GetModState() & KMOD_SHIFT)
+              ui_pan(ps->ctx, ui, -1.0/5.0); // Medium down-pan
+            else
+              ui_pan(ps->ctx, ui, -1.0/25.0); // Fine line down-pan
+            break;
+
+          case SDLK_k:
+            if (SDL_GetModState() & KMOD_SHIFT)
+              ui_pan(ps->ctx, ui, 1.0/5.0);  // Medium up-pan
+            else
+              ui_pan(ps->ctx, ui, 1.0/25.0);  // Fine line up-pan
+            break;
+
+          case SDLK_SPACE:
+            ui_pan(ps->ctx, ui, -2.0/3.0); // Page down (matching down arrow)
+            break;
+
           case SDLK_b:
-            SDL_SetWindowBordered(
-                ui->window,
-                !!(SDL_GetWindowFlags(ui->window) & SDL_WINDOW_BORDERLESS));
+            if (SDL_GetModState() & KMOD_SHIFT)
+            {
+              // Shift + B: Toggle Window Border
+              SDL_SetWindowBordered(
+                  ui->window,
+                  !!(SDL_GetWindowFlags(ui->window) & SDL_WINDOW_BORDERLESS));
+            }
+            else
+            {
+              ui_pan(ps->ctx, ui, 2.0/3.0); // Lowercase b: Page up (matching up arrow)
+            }
+            break;
+
+          case SDLK_w:
+            config->fit = FIT_WIDTH;
+            config->zoom = 1;
+            schedule_event(RENDER_EVENT);
+            break;
+
+          case SDLK_p:
+            config->fit = FIT_PAGE;
+            config->zoom = 1;
+            schedule_event(RENDER_EVENT);
             break;
 
           case SDLK_t:
@@ -1405,9 +1569,13 @@ bool texpresso_main(struct persistent_state *ps)
             SDL_SetWindowFullscreen(ui->window, 0);
             break;
 
+          // Toggle Fullscreen
+          case SDLK_f:
           case SDLK_F5:
-            SDL_SetWindowFullscreen(ui->window, SDL_WINDOW_FULLSCREEN_DESKTOP);
-            config->fit = FIT_PAGE;
+          case SDLK_F11:
+            SDL_SetWindowFullscreen(ui->window,
+              (SDL_GetWindowFlags(ui->window) & SDL_WINDOW_FULLSCREEN_DESKTOP) ?
+                0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
             schedule_event(RENDER_EVENT);
             break;
 
@@ -1460,6 +1628,7 @@ bool texpresso_main(struct persistent_state *ps)
           case SDL_WINDOWEVENT_SIZE_CHANGED:
           case SDL_WINDOWEVENT_RESIZED:
           case SDL_WINDOWEVENT_EXPOSED:
+            sync_fullscreen_state(&fs, config, ui->window);
             schedule_event(RENDER_EVENT);
             break;
         }
