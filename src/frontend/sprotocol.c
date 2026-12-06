@@ -30,7 +30,6 @@
 #include <poll.h>
 #include <sys/socket.h>
 
-#define PACK(a,b,c,d) ((a << 24) | (b << 16) | (c << 8) | d)
 #define BUF_SIZE 4096
 
 struct channel_s
@@ -156,6 +155,7 @@ static void cflush(channel_t *c, int fd)
 {
   int pos = c->output.pos;
   if (pos == 0) return;
+  fprintf(stderr, "[sproto] flush fd=%d bytes=%d\n", fd, pos); fflush(stderr);
   write_all(fd, c->output.buffer, pos);
   c->output.pos = 0;
 }
@@ -340,20 +340,19 @@ static bool try_read_u32(channel_t *t, int fd, uint32_t *tag)
 {
   if (!refill_at_least(t, fd, 4))
     return 0;
-  memcpy(tag, t->input.buffer + t->input.pos, 4);
+  uint8_t *b = (uint8_t *)t->input.buffer + t->input.pos;
+  *tag = (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
   t->input.pos += 4;
   return 1;
 }
 
 static uint32_t read_u32(channel_t *t, int fd)
 {
-  int avail = t->input.len - t->input.pos;
-
   if (!refill_at_least(t, fd, 4))
     return 0;
 
-  uint32_t tag;
-  memcpy(&tag, t->input.buffer + t->input.pos, 4);
+  uint8_t *b = (uint8_t *)t->input.buffer + t->input.pos;
+  uint32_t tag = (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
   t->input.pos += 4;
 
   return tag;
@@ -361,7 +360,8 @@ static uint32_t read_u32(channel_t *t, int fd)
 
 static void write_u32(channel_t *t, int fd, uint32_t u)
 {
-  write_bytes(t, fd, &u, 4);
+  uint8_t buf[4] = { (uint8_t)(u & 0xFF), (uint8_t)((u >> 8) & 0xFF), (uint8_t)((u >> 16) & 0xFF), (uint8_t)((u >> 24) & 0xFF) };
+  write_bytes(t, fd, buf, 4);
 }
 
 static float read_f32(channel_t *t, int fd)
@@ -369,10 +369,11 @@ static float read_f32(channel_t *t, int fd)
   if (!refill_at_least(t, fd, 4))
     return 0;
 
-  float f;
-  memcpy(&f, t->input.buffer + t->input.pos, 4);
+  uint8_t *b = (uint8_t *)t->input.buffer + t->input.pos;
+  uint32_t u = (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
   t->input.pos += 4;
-
+  float f;
+  memcpy(&f, &u, 4);
   return f;
 }
 

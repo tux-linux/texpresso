@@ -1171,14 +1171,18 @@ static bool engine_step(txp_engine *_self, fz_context *ctx, bool restart_if_need
       return 0;
     if (!channel_has_pending_query(self->c, fd, 10))
       return 0;
+    fprintf(stderr, "[engine_tex] query pending, reading...\n"); fflush(stderr);
     if (!read_query(self, self->c, &q))
     {
+      fprintf(stderr, "[engine_tex] read_query failed\n"); fflush(stderr);
       close(fd);
       get_process(self)->fd = -1;
       return 0;
     }
+    fprintf(stderr, "[engine_tex] got query tag=%d\n", (int)q.tag); fflush(stderr);
     answer_query(ctx, self, &q);
     channel_flush(self->c, fd);
+    fprintf(stderr, "[engine_tex] answered query tag=%d\n", (int)q.tag); fflush(stderr);
     return 1;
   }
 
