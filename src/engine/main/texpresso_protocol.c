@@ -246,15 +246,11 @@ char *txp_open(txp_client *io,
                enum txp_file_kind kind,
                enum txp_open_mode mode)
 {
-  fprintf(stderr, "[engine] txp_open kind=%d mode=%s path=%s fd=%d\n", (int)kind, mode == TXP_READ ? "READ" : "WRITE", path, fileno(io->file));
-  fflush(stderr);
   txp_io_send_tag(io, (mode == TXP_READ) ? T_OPRD : T_OPWR);
   txp_io_send_u32(io, file);
   txp_io_send_str(io, path);
   txp_io_send_u32(io, kind);
-  fprintf(stderr, "[engine] txp_open waiting response...\n"); fflush(stderr);
   enum tag t = txp_io_recv_tag(io);
-  fprintf(stderr, "[engine] txp_open got response tag=%08x\n", (unsigned)t); fflush(stderr);
   // fprintf(stderr, "txp_open(\"%s\", %s) = ", path, mode == TXP_READ ? "READ" : "WRITE");
   switch (t)
   {
@@ -264,9 +260,7 @@ char *txp_open(txp_client *io,
     case T_OPEN:
     {
       // fprintf(stderr, "OPEN\n");
-      fprintf(stderr, "[engine] reading open payload size...\n"); fflush(stderr);
       uint32_t size = txp_io_recv_u32(io);
-      fprintf(stderr, "[engine] open payload size=%u\n", (unsigned)size); fflush(stderr);
       char *buf = calloc(1, size + 1);
       if (buf == NULL)
       {
@@ -290,7 +284,6 @@ size_t txp_read(txp_client *io,
 {
   while (1)
   {
-    fprintf(stderr, "[engine] txp_read file=%d pos=%u len=%u\n", (int)file, (unsigned)pos, (unsigned)len); fflush(stderr);
     txp_io_send_tag(io, T_READ);
     txp_io_send_u32(io, file);
     txp_io_send_u32(io, pos);
@@ -364,7 +357,6 @@ void txp_putc(txp_client *io, txp_file_id file, int c)
 
 void txp_close(txp_client *io, txp_file_id file)
 {
-  fprintf(stderr, "[engine] txp_close file=%d\n", (int)file); fflush(stderr);
   txp_io_send_tag(io, T_CLOS);
   txp_io_send_u32(io, file);
   txp_io_check_done(io);

@@ -155,7 +155,6 @@ static void cflush(channel_t *c, int fd)
 {
   int pos = c->output.pos;
   if (pos == 0) return;
-  fprintf(stderr, "[sproto] flush fd=%d bytes=%d\n", fd, pos); fflush(stderr);
   write_all(fd, c->output.buffer, pos);
   c->output.pos = 0;
 }
