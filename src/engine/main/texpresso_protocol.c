@@ -48,6 +48,8 @@ static void write_or_panic(FILE *file, const void *data, int len)
 {
   if (fwrite(data, 1, len, file) != len)
     ppanic("Cannot write to server");
+  if (fflush(file) != 0)
+    ppanic("Cannot flush");
 }
 
 static void read_exact(FILE *file, void *data, int len)
@@ -145,6 +147,8 @@ static void txp_io_flush(txp_client *io)
 
 static enum tag txp_io_recv_tag(txp_client *io)
 {
+  /* r+ streams require fflush before switching write->read (POSIX). */
+  txp_io_flush(io);
   while (1)
   {
     enum tag t = txp_io_recv_u32(io);

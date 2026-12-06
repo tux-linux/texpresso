@@ -125,7 +125,20 @@ static float zoom_factor(int count)
 
 static void render(fz_context *ctx, ui_state *ui)
 {
-  SDL_SetRenderDrawColor(ui->sdl_renderer, 0, 0, 0, 255);
+  txp_renderer_config *cfg = txp_renderer_get_config(ctx, ui->doc_renderer);
+  uint32_t bg = 0xFFFFFF, fg = 0x000000;
+  if (cfg && cfg->themed_color)
+  {
+    bg = cfg->background_color & 0xFFFFFF;
+    fg = cfg->foreground_color & 0xFFFFFF;
+  }
+  if (cfg && cfg->invert_color)
+  {
+    uint32_t tmp = fg;
+    fg = bg;
+    bg = tmp;
+  }
+  SDL_SetRenderDrawColor(ui->sdl_renderer, (bg >> 16) & 0xFF, (bg >> 8) & 0xFF, bg & 0xFF, 255);
   SDL_RenderClear(ui->sdl_renderer);
   txp_renderer_render(ctx, ui->doc_renderer);
   SDL_RenderPresent(ui->sdl_renderer);

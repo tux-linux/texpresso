@@ -61,6 +61,7 @@ struct txp_renderer_s
   txp_renderer_config config;
 
   SDL_Texture *tex;
+  Uint32 tex_format;
   texture_state st;
   fz_point selection_start;
   fz_rect selections[SELECTION_RECT_COUNT];
@@ -128,7 +129,20 @@ void txp_renderer_free(fz_context *ctx, txp_renderer *self)
 
 static void update_renderer_size(txp_renderer *self)
 {
-  SDL_GetRendererOutputSize(self->sdl, &self->output_w, &self->output_h);
+  int w = 0, h = 0;
+  if (self->sdl)
+    SDL_GetRendererOutputSize(self->sdl, &w, &h);
+  if ((w <= 0 || h <= 0) && self->sdl)
+  {
+    SDL_Window *win = SDL_RenderGetWindow(self->sdl);
+    if (win)
+      SDL_GetWindowSize(win, &w, &h);
+  }
+  if (w > 0 && h > 0)
+  {
+    self->output_w = w;
+    self->output_h = h;
+  }
 }
 
 static void clear_texture(txp_renderer *self)
@@ -300,8 +314,23 @@ static void prepare_texture(fz_context *ctx, txp_renderer *self)
 
   if (!self->tex)
   {
-    self->tex = SDL_CreateTexture(self->sdl, SDL_PIXELFORMAT_BGR24,
-                                  SDL_TEXTUREACCESS_STREAMING, pw, ph);
+    static const Uint32 fmts[] = { SDL_PIXELFORMAT_BGR24, SDL_PIXELFORMAT_RGB24 };
+    int i;
+    self->tex = NULL;
+    for (i = 0; i < (int)(sizeof(fmts) / sizeof(fmts[0])) && !self->tex; i++)
+    {
+      self->tex_format = fmts[i];
+      self->tex = SDL_CreateTexture(self->sdl, self->tex_format,
+                                    SDL_TEXTUREACCESS_STREAMING, pw, ph);
+    }
+    if (!self->tex)
+    {
+      fprintf(stderr, "[renderer] SDL_CreateTexture failed: %s\n", SDL_GetError());
+      self->st.w = 0;
+      self->st.h = 0;
+      self->st.rect = fz_make_irect(0, 0, 0, 0);
+      return;
+    }
     self->st = (texture_state){
         .w = pw,
         .h = ph,
@@ -317,24 +346,28 @@ static int fz_irect_area(fz_irect r)
 
 #define remap(v, bp, wp) (bp) + ((v) * (wp - bp)) / 255
 
-static void invert_pixmap(fz_context *ctx, fz_pixmap *pix, uint32_t black, uint32_t white)
+static void invert_pixmap(fz_context *ctx, fz_pixmap *pix, uint32_t black, uint32_t white, int rgb)
 {
   uint8_t *data0 = fz_pixmap_samples(ctx, pix);
   int stride = fz_pixmap_stride(ctx, pix);
   int width = fz_pixmap_width(ctx, pix);
   int height = fz_pixmap_height(ctx, pix);
 
-  // 0x282c34
-  uint8_t dark[3] = {
-      (black >> 0) & 0xFF,
-      (black >> 8) & 0xFF,
-      (black >> 16) & 0xFF,
-  };
-  uint8_t light[3] = {
-      (white >> 0) & 0xFF,
-      (white >> 8) & 0xFF,
-      (white >> 16) & 0xFF,
-  };
+  /* dark/light indexed by pixmap channel order (B,G,R or R,G,B). */
+  uint8_t dark[3];
+  uint8_t light[3];
+  if (rgb)
+  {
+    dark[0]  = (black >> 16) & 0xFF; light[0]  = (white >> 16) & 0xFF; /* R */
+    dark[1]  = (black >>  8) & 0xFF; light[1]  = (white >>  8) & 0xFF; /* G */
+    dark[2]  = (black >>  0) & 0xFF; light[2]  = (white >>  0) & 0xFF; /* B */
+  }
+  else
+  {
+    dark[0]  = (black >>  0) & 0xFF; light[0]  = (white >>  0) & 0xFF; /* B */
+    dark[1]  = (black >>  8) & 0xFF; light[1]  = (white >>  8) & 0xFF; /* G */
+    dark[2]  = (black >> 16) & 0xFF; light[2]  = (white >> 16) & 0xFF; /* R */
+  }
 
   for (int y = 0; y < height; ++y)
   {
@@ -351,7 +384,8 @@ static void invert_pixmap(fz_context *ctx, fz_pixmap *pix, uint32_t black, uint3
 static void render_rect(fz_context *ctx, txp_renderer *self, fz_rect bounds, void *pixels, int pitch,
                         int x, int y, fz_irect r, float scale)
 {
-  fz_colorspace *csp = fz_device_bgr(ctx);
+  fz_colorspace *csp = (self->tex_format == SDL_PIXELFORMAT_RGB24)
+    ? fz_device_rgb(ctx) : fz_device_bgr(ctx);
   if (pitch == 0)
     pitch = fz_irect_width(r) * 3;
   fz_pixmap *pm = fz_new_pixmap_with_data(ctx, csp, fz_irect_width(r), fz_irect_height(r), NULL, 0, pitch, pixels);
@@ -378,7 +412,7 @@ static void render_rect(fz_context *ctx, txp_renderer *self, fz_rect bounds, voi
   uint32_t bg, fg;
   txp_get_colors(&self->config, &bg, &fg);
   //if (bg != 0x00FFFFFF || fg != 0x00000000)
-    invert_pixmap(ctx, pm, fg, bg);
+    invert_pixmap(ctx, pm, fg, bg, self->tex_format == SDL_PIXELFORMAT_RGB24);
   fz_drop_pixmap(ctx, pm);
 }
 
@@ -555,6 +589,8 @@ static void update_texture(fz_context *ctx,
       .h = view_rect->h,
   };
   prepare_texture(ctx, self);
+  if (!self->tex)
+    return;
 
   int x = tex_rect.x;
   int y = tex_rect.y;
@@ -679,7 +715,11 @@ static void update_texture(fz_context *ctx,
   else
   {
     SDL_Rect lock_rect = (SDL_Rect){.x = 0, .y = 0, .w = w, .h = h};
-    SDL_LockTexture(self->tex, &lock_rect, &pixels, &pitch);
+    if (SDL_LockTexture(self->tex, &lock_rect, &pixels, &pitch) != 0)
+    {
+      fprintf(stderr, "[renderer] SDL_LockTexture failed: %s\n", SDL_GetError());
+      return;
+    }
   }
 
   fz_irect full_rect = fz_make_irect(0, 0, w, h);
