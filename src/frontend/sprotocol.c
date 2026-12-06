@@ -30,7 +30,7 @@
 #include <poll.h>
 #include <sys/socket.h>
 
-#define PACK(a,b,c,d) ((d << 24) | (c << 16) | (b << 8) | a)
+#define PACK(a,b,c,d) ((a << 24) | (b << 16) | (c << 8) | d)
 #define BUF_SIZE 4096
 
 struct channel_s
@@ -50,7 +50,7 @@ struct channel_s
 
 static ssize_t read_(channel_t *t, int fd, void *data, size_t len)
 {
-  char msg_control[CMSG_SPACE(1 * sizeof(int))] = {0,};
+  char msg_control[64] = {0,};
   int32_t pid;
   struct iovec iov = { .iov_base = data, .iov_len = len };
   struct msghdr msg = {
@@ -75,7 +75,7 @@ static ssize_t read_(channel_t *t, int fd, void *data, size_t len)
     mabort();
   }
 
-  struct cmsghdr *cm = CMSG_FIRSTHDR(&msg);
+  struct cmsghdr *cm = (msg.msg_controllen >= sizeof(struct cmsghdr)) ? CMSG_FIRSTHDR(&msg) : NULL;
 
   if (cm != NULL)
   {

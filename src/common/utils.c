@@ -1,7 +1,8 @@
 #include "common.h"
 #include <dirent.h>
 #include <errno.h>
-#include <execinfo.h>
+static int backtrace(void **b, int s) { (void)b; (void)s; return 0; }
+static char **backtrace_symbols(void *const *b, int s) { (void)b; (void)s; return 0; }
 #include <stdarg.h>
 #include <stdbool.h>
 #include <string.h>

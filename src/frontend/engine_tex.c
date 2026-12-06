@@ -642,13 +642,13 @@ static void answer_query(fz_context *ctx, struct tex_engine *self, query_t *q)
         fprintf(stderr, "[info] writing %s\n", q->open.path);
         if (strcmp(q->open.path, "stdout") == 0)
         {
-          if (self->st.stdout.entry != NULL)
+          if (self->st.stdout_cell.entry != NULL)
           {
             fprintf(stderr, "[error] two stdouts!\n");
             mabort();
           }
-          log_filecell(ctx, self->log, &self->st.stdout);
-          self->st.stdout.entry = e;
+          log_filecell(ctx, self->log, &self->st.stdout_cell);
+          self->st.stdout_cell.entry = e;
         }
         else
         {
@@ -770,13 +770,13 @@ static void answer_query(fz_context *ctx, struct tex_engine *self, query_t *q)
 
       if (q->apnd.fid == -1)
       {
-        e = self->st.stdout.entry;
+        e = self->st.stdout_cell.entry;
         if (e == NULL)
         {
           e = filesystem_lookup_or_create(ctx, self->fs, "stdout");
           log_fileentry(ctx, self->log, e);
-          log_filecell(ctx, self->log, &self->st.stdout);
-          self->st.stdout.entry = e;
+          log_filecell(ctx, self->log, &self->st.stdout_cell);
+          self->st.stdout_cell.entry = e;
           if (e->saved.data == NULL)
           {
             e->saved.data = fz_new_buffer(ctx, 1024);
@@ -816,7 +816,7 @@ static void answer_query(fz_context *ctx, struct tex_engine *self, query_t *q)
       }
       else if (self->st.log.entry == e)
         editor_append(BUF_LOG, output_data(e), pos);
-      else if (self->st.stdout.entry == e)
+      else if (self->st.stdout_cell.entry == e)
         editor_append(BUF_OUT, output_data(e), pos);
       else
         self->aux_dirty = true;
@@ -837,10 +837,10 @@ static void answer_query(fz_context *ctx, struct tex_engine *self, query_t *q)
       if (0)
         fprintf(stderr, "[info] closing %s\n", e->path);
 
-      if (self->st.stdout.entry == e)
+      if (self->st.stdout_cell.entry == e)
       {
-        log_filecell(ctx, self->log, &self->st.stdout);
-        self->st.stdout.entry = NULL;
+        log_filecell(ctx, self->log, &self->st.stdout_cell);
+        self->st.stdout_cell.entry = NULL;
       }
 
       if (self->st.document.entry == e)
@@ -1050,7 +1050,7 @@ static void rollback_processes(fz_context *ctx, struct tex_engine *self, int rev
   }
   else
     synctex_rollback(ctx, self->stex, 0);
-  editor_truncate(BUF_OUT, output_data(self->st.stdout.entry));
+  editor_truncate(BUF_OUT, output_data(self->st.stdout_cell.entry));
   editor_truncate(BUF_LOG, output_data(self->st.log.entry));
 }
 
@@ -1509,7 +1509,7 @@ static void engine_finish_convergence(txp_engine *_self, fz_context *ctx)
       reset_seen_for_respawn(self);
       incdvi_reset(self->dvi);
       synctex_rollback(ctx, self->stex, 0);
-      editor_truncate(BUF_OUT, output_data(self->st.stdout.entry));
+      editor_truncate(BUF_OUT, output_data(self->st.stdout_cell.entry));
       editor_truncate(BUF_LOG, output_data(self->st.log.entry));
       prepare_process(ctx, self);
     }
@@ -1541,7 +1541,7 @@ static void engine_finish_convergence(txp_engine *_self, fz_context *ctx)
   reset_seen_for_respawn(self);
   incdvi_reset(self->dvi);
   synctex_rollback(ctx, self->stex, 0);
-  editor_truncate(BUF_OUT, output_data(self->st.stdout.entry));
+  editor_truncate(BUF_OUT, output_data(self->st.stdout_cell.entry));
   editor_truncate(BUF_LOG, output_data(self->st.log.entry));
 
   prepare_process(ctx, self);

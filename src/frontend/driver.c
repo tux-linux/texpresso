@@ -1,4 +1,4 @@
-/*
+#include <mach-o/dyld.h>n/*
  * MIT License
  *
  * Copyright (c) 2023 Frédéric Bour <frederic.bour@lakaban.net>
@@ -331,7 +331,8 @@ int main(int argc, const char **argv)
   SDL_FreeSurface(logo);
 
   SDL_Renderer *renderer;
-  renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_PRESENTVSYNC | SDL_RENDERER_TARGETTEXTURE);
+  renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE | SDL_RENDERER_TARGETTEXTURE);
+  fprintf(stderr, "SDL renderer=%p err=%s\n", (void*)renderer, SDL_GetError());
 
   struct persistent_state pstate = {
       .initial = {0,},

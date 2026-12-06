@@ -72,7 +72,7 @@ typedef struct filecell_s {
 
 typedef struct {
   filecell_t table[MAX_FILES];
-  filecell_t stdout, document, synctex, log;
+  filecell_t stdout_cell, document, synctex, log;
 } state_t;
 
 void state_init(state_t *st);

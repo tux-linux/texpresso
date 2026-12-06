@@ -85,7 +85,7 @@ int main(int argc, char **argv)
 
   const char *tmpdir = getenv("TMPDIR");
   stpcpy(stpcpy(path_stdin, tmpdir), "/texpresso.stdin");
-  stpcpy(stpcpy(path_stdout, tmpdir), "/texpresso.stdout");
+  stpcpy(stpcpy(path_stdout, tmpdir), "/texpresso.stdout_cell");
   stpcpy(stpcpy(path_stderr, tmpdir), "/texpresso.stderr");
 
   int fd_stdin = open(path_stdin, O_WRONLY, 0);

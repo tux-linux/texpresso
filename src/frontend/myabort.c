@@ -23,7 +23,8 @@
  */
 
 #include "myabort.h"
-#include <execinfo.h>
+static int backtrace(void **b, int s) { (void)b; (void)s; return 0; }
+static void backtrace_symbols_fd(void *const *b, int s, int fd) { (void)b; (void)s; (void)fd; }
 #include <stdlib.h>
 #include <stdio.h>
 

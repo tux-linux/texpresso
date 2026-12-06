@@ -45,7 +45,7 @@ typedef int file_id;
 #define mabort(...) \
   do { fprintf(stderr, "Aborting from " __FILE__ ":" SSTR(__LINE__) "\n" __VA_ARGS__); print_backtrace(); abort(); } while(0)
 
-#define PACK(a,b,c,d) ((d << 24) | (c << 16) | (b << 8) | a)
+#define PACK(a,b,c,d) ((a << 24) | (b << 16) | (c << 8) | d)
 
 /* QUERIES */
 

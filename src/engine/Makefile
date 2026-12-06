@@ -1,3 +1,8 @@
+_CC=gcc-mp-16
+_CXX=g++-mp-16
+_LD=g++-mp-16
+_CFLAGS=-O2 -isystem/opt/local/include/LegacySupport -I/opt/local/include
+_LDFLAGS=-L/opt/local/lib -lMacportsLegacySupport
 include ../../Makefile.config
 
 ## Target name
@@ -8,16 +13,7 @@ UNAME := $(shell uname)
 
 ## System specific flags
 
-ifeq ($(UNAME), Darwin)
-
-BREW=$(shell brew --prefix)
-BREW_ICU4C=$(shell brew --prefix icu4c)
-
-CSYSFLAGS=-DXETEX_MAC -I $(BREW)/include -I $(BREW_ICU4C)/include -fno-common
-LDSYSFLAGS=-L $(BREW_ICU4C)/lib -licuuc -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework AppKit
-PKGSYS=
-OBJSYS=$(BUILD)/layout/xetex-XeTeXFontMgr_Mac.o
-
+ifeq ($(UNAME), Darwin_CoreText_Disabled)
 else
 
 CSYSFLAGS=
