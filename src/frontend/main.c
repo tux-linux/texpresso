@@ -29,6 +29,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <errno.h>
+#include <fcntl.h>
 #include "mydvi.h"
 #include "providers.h"
 #include "renderer.h"

@@ -211,8 +211,10 @@ static void prepare_process(fz_context *ctx, struct tex_engine *self)
     process_t *p = get_process(self);
     p->pid = exec_xelatex(self->engine_path, self->use_texlive, self->name, &p->fd);
     p->trace_len = 0;
+    fprintf(stderr, "[engine_tex] started engine pid=%d fd=%d\n", p->pid, p->fd);
     if (!channel_handshake(self->c, p->fd))
       mabort();
+    fprintf(stderr, "[engine_tex] handshake ok pid=%d fd=%d\n", p->pid, p->fd);
   }
 }
 
@@ -222,6 +224,7 @@ static void close_process(process_t *p)
 {
   if (p->fd != -1)
   {
+    fprintf(stderr, "[engine_tex] closing process pid=%d fd=%d\n", p->pid, p->fd);
     kill(p->pid, SIGTERM);
     close(p->fd);
     p->fd = -1;
@@ -1166,13 +1169,17 @@ static bool engine_step(txp_engine *_self, fz_context *ctx, bool restart_if_need
   if (engine_get_status(_self) == DOC_RUNNING)
   {
     query_t q;
-    int fd = get_process(self)->fd;
-    if (fd == -1)
+    process_t *p = get_process(self);
+    int fd = p->fd;
+    if (fd == -1) {
+      fprintf(stderr, "[engine_tex] step: running but fd==-1 pid=%d count=%d\n", p->pid, self->process_count);
       return 0;
+    }
     if (!channel_has_pending_query(self->c, fd, 10))
       return 0;
     if (!read_query(self, self->c, &q))
     {
+      fprintf(stderr, "[engine_tex] read_query failed fd=%d pid=%d\n", fd, p->pid);
       close(fd);
       get_process(self)->fd = -1;
       return 0;

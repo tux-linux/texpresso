@@ -378,7 +378,10 @@ static float read_f32(channel_t *t, int fd)
 
 static void write_f32(channel_t *t, int fd, float f)
 {
-  write_bytes(t, fd, &f, 4);
+  /* Protocol is little-endian: send the bit pattern as an LE u32. */
+  uint32_t u;
+  memcpy(&u, &f, 4);
+  write_u32(t, fd, u);
 }
 
 void log_query(FILE *f, query_t *r)
@@ -436,7 +439,7 @@ bool channel_has_pending_query(channel_t *t, int fd, int timeout)
   while(1)
   {
     pfd.fd = fd;
-    pfd.events = POLLRDNORM;
+    pfd.events = POLLIN;
     pfd.revents = 0;
     n = poll(&pfd, 1, timeout);
     if (!(n == -1 && errno == EINTR))
@@ -447,6 +450,8 @@ bool channel_has_pending_query(channel_t *t, int fd, int timeout)
     pabort();
   if (n == 0)
     return 0;
+  if (pfd.revents & (POLLERR|POLLHUP|POLLNVAL))
+    fprintf(stderr, "[sproto] poll revents=%x fd=%d\n", pfd.revents, fd);
   return 1;
 }
 
@@ -538,10 +543,13 @@ bool channel_read_query(channel_t *t, int fd, query_t *r)
       }
     case Q_CHLD:
       {
+        /* Engine sends: CHLD tag + time(u32) + pid(u32) + SCM_RIGHTS fd.
+           tag+time already read by common header. */
         r->chld.pid = read_u32(t, fd);
         if (t->passed_fd == -1)
           abort();
         r->chld.fd = t->passed_fd;
+        fprintf(stderr, "[sproto] CHLD time=%u pid=%d passed_fd=%d\n", (unsigned)r->time, r->chld.pid, t->passed_fd);
         t->passed_fd = -1;
         break;
       }

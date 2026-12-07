@@ -121,7 +121,7 @@ static struct cell *lookup(struct table *table, const char *key)
 static void grow(struct table *table)
 {
   if (LOG)
-    fprintf(stderr, "growing table\n");
+    if (LOG) fprintf(stderr, "growing table\n");
   struct cell *ocells = table->hash.cells;
   int count = cell_count(table);
 
@@ -216,7 +216,7 @@ static bool rank(const char *existing, const char *root, const char *dir)
   // If 'root' is not fully matched or 'existing' does not continue with '/', they are not comparable
   if (*root || *existing != '/')
   {
-    fprintf(stderr, "rank: root differ, skipping\n");
+    if (LOG) fprintf(stderr, "rank: root differ, skipping\n");
     return 0;
   }
   existing++; // Skip the '/' after common root
@@ -238,12 +238,12 @@ static bool rank(const char *existing, const char *root, const char *dir)
   // Use rank_component to determine priority between the two.
   if (rank_component(eslash, dslash))
   {
-    fprintf(stderr, "%s has priority over %s\n", dslash, eslash);
+    if (LOG) fprintf(stderr, "%s has priority over %s\n", dslash, eslash);
     return 1;
   }
   else
   {
-    fprintf(stderr, "%s does not have priority over %s\n", dslash, eslash);
+    if (LOG) fprintf(stderr, "%s does not have priority over %s\n", dslash, eslash);
     return 0;
   }
 }
@@ -288,10 +288,13 @@ static void add(struct table *table,
     while (p[-1])
       p -= 1;
     if (rank(p, root, dir))
-      fprintf(
-          stderr,
-          "add: %s/%s/%s shadows previous binding\n  (already having: %s)\n",
-          root, dir, name, p);
+    {
+      if (LOG)
+        fprintf(
+            stderr,
+            "add: %s/%s/%s shadows previous binding\n  (already having: %s)\n",
+            root, dir, name, p);
+    }
     else
     {
       if (LOG)

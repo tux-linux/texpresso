@@ -31,10 +31,18 @@ static void send_child_fd(int chan_fd, int32_t pid, uint32_t time, int child_fd)
 {
   ssize_t sent;
   char msg_control[CMSG_SPACE(1 * sizeof(int))] = {0,};
+  /* The protocol is little-endian regardless of host byte order. */
+  uint8_t time_le[4] = {
+    (uint8_t)time, (uint8_t)(time >> 8), (uint8_t)(time >> 16), (uint8_t)(time >> 24)
+  };
+  uint32_t upid = (uint32_t)pid;
+  uint8_t pid_le[4] = {
+    (uint8_t)upid, (uint8_t)(upid >> 8), (uint8_t)(upid >> 16), (uint8_t)(upid >> 24)
+  };
   struct iovec iov[3] = {
     { .iov_base = "CHLD", .iov_len = 4 },
-    { .iov_base = &time, .iov_len = 4 },
-    { .iov_base = &pid, .iov_len = 4 },
+    { .iov_base = time_le, .iov_len = 4 },
+    { .iov_base = pid_le, .iov_len = 4 },
   };
   struct msghdr msg = {
     .msg_iov = iov, .msg_iovlen = 3,
